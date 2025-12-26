@@ -1,7 +1,7 @@
 import { DynamoDBClient, ScanCommand } from "@aws-sdk/client-dynamodb";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
-import { toCsv } from "../Utils/ToCsv";
+import { toCsv } from "../../Utils/ToCsv";
 
 const ddb = new DynamoDBClient({});
 const s3 = new S3Client({});
