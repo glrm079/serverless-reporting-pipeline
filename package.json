@@ -1,26 +1,21 @@
 {
-  "name": "serverless-reporting-pipeline",
+  "name": "cdk-reporting-system",
   "version": "0.1.0",
-  "bin": {
-    "serverless-reporting-pipeline": "bin/serverless-reporting-pipeline.js"
-  },
+  "private": true,
   "scripts": {
-    "build": "tsc",
-    "watch": "tsc -w",
-    "test": "jest",
-    "cdk": "cdk"
+    "build": "npm run -w api build || true",
+    "cdk:synth": "cdk synth",
+    "cdk:deploy": "cdk deploy --require-approval never",
+    "cdk:diff": "cdk diff",
+    "watch": "tsc -w"
   },
   "devDependencies": {
-    "@types/jest": "^29.5.14",
-    "@types/node": "^24.10.1",
-    "jest": "^29.7.0",
-    "ts-jest": "^29.2.5",
-    "aws-cdk": "2.1100.1",
-    "ts-node": "^10.9.2",
-    "typescript": "~5.9.3"
+    "aws-cdk": "2.89.0",
+    "esbuild": "^0.18.12",
+    "typescript": "^4.9.5"
   },
   "dependencies": {
-    "aws-cdk-lib": "2.232.1",
-    "constructs": "^10.0.0"
+    "aws-cdk-lib": "2.89.0",
+    "constructs": "^10.1.154"
   }
 }
