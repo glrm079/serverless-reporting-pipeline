@@ -1,66 +1,70 @@
+import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import { Construct } from "constructs";
-import * as s3 from "aws-cdk-lib/aws-s3";
 import * as lambda from "aws-cdk-lib/aws-lambda";
-import * as nodeLambda from "aws-cdk-lib/aws-lambda-nodejs";
-import * as path from "path";
 import * as events from "aws-cdk-lib/aws-events";
 import * as targets from "aws-cdk-lib/aws-events-targets";
+import * as s3n from "aws-cdk-lib/aws-s3-notifications";
+import * as s3 from "aws-cdk-lib/aws-s3";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Table } from "aws-cdk-lib/aws-dynamodb";
 
 export interface LambdaStackProps extends cdk.StackProps {
   dynamoTable: Table;
-  rawBucket: s3.IBucket;
-  schedule?: events.Schedule;
+  rawBucket: s3.Bucket;
   rawPrefix?: string;
 }
 
 export class LambdaStack extends cdk.Stack {
-  public readonly cronLambda: nodeLambda.NodejsFunction;
+  public readonly cronLambda: lambda.Function;
+  public readonly s3TriggerLambda: lambda.Function;
 
   constructor(scope: Construct, id: string, props: LambdaStackProps) {
     super(scope, id, props);
 
-    const rawPrefix = props.rawPrefix ?? "raw/";
+    const { dynamoTable, rawBucket, rawPrefix = "raw/" } = props;
 
-    this.cronLambda = new nodeLambda.NodejsFunction(this, "CronCollectorFn", {
-      entry: path.join(
-        __dirname,
-        "..",
-        "lambdas",
-        "cron-collector",
-        "index.ts"
-      ),
-      handler: "handler",
+    this.cronLambda = new lambda.Function(this, "CronCollectorFunction", {
       runtime: lambda.Runtime.NODEJS_18_X,
+      handler: "index.handler",
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, "..", "lambdas", "cron-collector")
+      ),
       timeout: cdk.Duration.seconds(60),
-      memorySize: 256,
       environment: {
-        TABLE_NAME: props.dynamoTable.tableName,
-        RAW_BUCKET: props.rawBucket.bucketName,
+        TABLE_NAME: dynamoTable.tableName,
+        RAW_BUCKET: rawBucket.bucketName,
         RAW_PREFIX: rawPrefix,
       },
+      logRetention: 7,
     });
 
-    props.dynamoTable.grantReadData(this.cronLambda);
+    dynamoTable.grantReadData(this.cronLambda);
+    rawBucket.grantPut(this.cronLambda);
 
-    const s3PutPolicy = new iam.PolicyStatement({
-      actions: ["s3:PutObject"],
-      resources: [props.rawBucket.bucketArn + "/" + rawPrefix + "*"],
-      effect: iam.Effect.ALLOW,
-    });
-    this.cronLambda.addToRolePolicy(s3PutPolicy);
-
-    const schedule = props.schedule ?? events.Schedule.cron({ minute: "0/10" });
-    const rule = new events.Rule(this, "CronCollectorRule", {
-      schedule,
-      ruleName: "CronCollectorRule",
+    const rule = new events.Rule(this, "CronRuleEvery10Min", {
+      schedule: events.Schedule.cron({ minute: "*/10" }),
+      description: "Run cron collector every 10 minutes",
     });
     rule.addTarget(new targets.LambdaFunction(this.cronLambda));
 
-    new cdk.CfnOutput(this, "CronFunctionName", {
-      value: this.cronLambda.functionName,
+    this.s3TriggerLambda = new lambda.Function(this, "S3TriggerFunction", {
+      runtime: lambda.Runtime.NODEJS_18_X,
+      handler: "index.handler",
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, "..", "lambdas", "s3-trigger")
+      ),
+      timeout: cdk.Duration.seconds(20),
+      environment: {},
+      logRetention: 7,
     });
+
+    rawBucket.addEventNotification(
+      s3.EventType.OBJECT_CREATED,
+      new s3n.LambdaDestination(this.s3TriggerLambda),
+      { prefix: rawPrefix } as s3.NotificationKeyFilter
+    );
+
+    rawBucket.grantRead(this.s3TriggerLambda);
   }
 }
