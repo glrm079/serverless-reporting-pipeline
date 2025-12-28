@@ -22,6 +22,7 @@
     "@aws-sdk/client-sfn": "^3.958.0",
     "@aws-sdk/util-dynamodb": "^3.958.0",
     "aws-cdk-lib": "^2.233.0",
+    "aws-lambda": "^1.0.7",
     "constructs": "^10.1.154",
     "csv-parse": "^6.1.0",
     "csv-stringify": "^6.6.0",
