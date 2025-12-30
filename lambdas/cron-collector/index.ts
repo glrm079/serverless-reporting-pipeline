@@ -1,21 +1,42 @@
 import { DynamoDBClient, ScanCommand } from "@aws-sdk/client-dynamodb";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+dadimport { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 import { toCsv } from "../../Utils/ToCsv";
+import { SSMClient, GetParameterCommand } from "@aws-sdk/client-ssm";
+import { CloudWatchClient, PutMetricDataCommand } from "@aws-sdk/client-cloudwatch";
 
 const ddb = new DynamoDBClient({});
 const s3 = new S3Client({});
+const ssm = new SSMClient({});
+const cw = new CloudWatchClient({});
 
 const TABLE_NAME = process.env.TABLE_NAME!;
-const RAW_BUCKET = process.env.RAW_BUCKET!;
-const RAW_PREFIX = process.env.RAW_PREFIX ?? "raw/";
+const RAW_BUCKET_ENV = process.env.RAW_BUCKET ?? "";
+const SSM_RAW_BUCKET_PARAM = process.env.SSM_RAW_BUCKET_PARAM ?? "/serverless-reporting/raw-bucket";
+const SSM_RAW_PREFIX_PARAM = process.env.SSM_RAW_PREFIX_PARAM ?? "/serverless-reporting/raw-prefix";
+const RAW_PREFIX_ENV = process.env.RAW_PREFIX ?? "raw/";
+
+async function getRawBucketName(): Promise<string> {
+  if (RAW_BUCKET_ENV && RAW_BUCKET_ENV !== "") return RAW_BUCKET_ENV;
+  const resp = await ssm.send(new GetParameterCommand({ Name: SSM_RAW_BUCKET_PARAM }));
+  return resp.Parameter?.Value ?? "";
+}
+
+async function getRawPrefix(): Promise<string> {
+  if (RAW_PREFIX_ENV && RAW_PREFIX_ENV !== "") return RAW_PREFIX_ENV;
+  const resp = await ssm.send(new GetParameterCommand({ Name: SSM_RAW_PREFIX_PARAM }));
+  return resp.Parameter?.Value ?? "raw/";
+}
 
 export const handler = async (_event: any = {}) => {
   const start = Date.now();
   console.log(JSON.stringify({ level: "info", msg: "cron-start" }));
 
-  if (!TABLE_NAME || !RAW_BUCKET) {
-    console.error(JSON.stringify({ level: "error", msg: "missing-env", TABLE_NAME: TABLE_NAME ?? null, RAW_BUCKET: RAW_BUCKET ?? null }));
+  const rawBucketName = await getRawBucketName();
+  const rawPrefix = await getRawPrefix();
+
+  if (!TABLE_NAME || !rawBucketName) {
+    console.error(JSON.stringify({ level: "error", msg: "missing-env", TABLE_NAME: TABLE_NAME ?? null, RAW_BUCKET: rawBucketName ?? null }));
     throw new Error("Missing required env vars TABLE_NAME or RAW_BUCKET");
   }
 
@@ -45,13 +66,24 @@ export const handler = async (_event: any = {}) => {
     const now = new Date();
     const datePart = now.toISOString().slice(0, 10);
     const filename = `raw-report-${datePart}.csv`;
-    const key = `${RAW_PREFIX}${filename}`;
+    const key = `${rawPrefix}${filename}`;
 
     await s3.send(new PutObjectCommand({
-      Bucket: RAW_BUCKET,
+      Bucket: rawBucketName,
       Key: key,
       Body: csv,
       ContentType: "text/csv"
+    }));
+
+  
+    await cw.send(new PutMetricDataCommand({
+      Namespace: "ServerlessReportingPipeline",
+      MetricData: [{
+        MetricName: "RawReportsUploaded",
+        Value: 1,
+        Unit: "Count",
+        Dimensions: [{ Name: "Bucket", Value: rawBucketName }]
+      }]
     }));
 
     console.log(JSON.stringify({ level: "info", msg: "upload-complete", key, records: items.length, durationMs: Date.now() - start }));

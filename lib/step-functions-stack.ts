@@ -8,6 +8,11 @@ import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import * as tasks from "aws-cdk-lib/aws-stepfunctions-tasks";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as destinations from "aws-cdk-lib/aws-lambda-destinations";
+import * as ssm from "aws-cdk-lib/aws-ssm";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as cwActions from "aws-cdk-lib/aws-cloudwatch-actions";
+import * as sns from "aws-cdk-lib/aws-sns";
+import * as iam from "aws-cdk-lib/aws-iam";
 
 export interface StepFunctionsStackProps extends cdk.StackProps {
   processedBucket: s3.Bucket;
@@ -43,6 +48,14 @@ export class StepFunctionsStack extends cdk.Stack {
       retentionPeriod: cdk.Duration.days(14),
     });
 
+    const stepLambdasDlq = new sqs.Queue(this, "StepLambdasDLQ", {
+      retentionPeriod: cdk.Duration.days(14),
+    });
+
+    const dlqAlarmTopic = new sns.Topic(this, "DLQAlertsTopic", {
+      displayName: "DLQ Alerts for Serverless Reporting",
+    });
+
     this.s3TriggerLambda = new lambda.Function(this, "S3TriggerFunction", {
       runtime: lambda.Runtime.NODEJS_18_X,
       handler: "index.handler",
@@ -52,6 +65,7 @@ export class StepFunctionsStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(20),
       environment: {
         RAW_PREFIX: rawPrefix,
+        SSM_STATE_MACHINE_PARAM: "/serverless-reporting/state-machine-arn",
       },
       logRetention: 7,
     });
@@ -67,10 +81,6 @@ export class StepFunctionsStack extends cdk.Stack {
       new s3n.LambdaDestination(this.s3TriggerLambda),
       { prefix: rawPrefix } as s3.NotificationKeyFilter
     );
-
-    const stepLambdasDlq = new sqs.Queue(this, "StepLambdasDLQ", {
-      retentionPeriod: cdk.Duration.days(14),
-    });
 
     this.readCsvLambda = new lambda.Function(this, "ReadCsvLambda", {
       runtime: lambda.Runtime.NODEJS_18_X,
@@ -106,7 +116,7 @@ export class StepFunctionsStack extends cdk.Stack {
       "GenerateFinalLambda",
       {
         runtime: lambda.Runtime.NODEJS_18_X,
-        handler: "generate-final-csv.handler",
+        handler: "generate-final.handler",
         code: lambda.Code.fromAsset(
           path.join(__dirname, "..", "lambdas", "step")
         ),
@@ -214,11 +224,64 @@ export class StepFunctionsStack extends cdk.Stack {
       }
     );
 
-    this.s3TriggerLambda.addEnvironment(
-      "STATE_MACHINE_ARN",
-      this.stateMachine.stateMachineArn
-    );
     this.stateMachine.grantStartExecution(this.s3TriggerLambda);
+
+    this.s3TriggerLambda.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["ssm:GetParameter", "ssm:GetParameters"],
+        resources: [
+          `arn:aws:ssm:${cdk.Stack.of(this).region}:${
+            cdk.Stack.of(this).account
+          }:parameter/serverless-reporting/*`,
+        ],
+      })
+    );
+
+    this.s3TriggerLambda.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["cloudwatch:PutMetricData"],
+        resources: ["*"],
+      })
+    );
+
+    new ssm.StringParameter(this, "RawBucketParam", {
+      parameterName: "/serverless-reporting/raw-bucket",
+      stringValue: this.rawBucket.bucketName,
+      description: "Raw bucket name for serverless reporting pipeline",
+    });
+
+    new ssm.StringParameter(this, "RawPrefixParam", {
+      parameterName: "/serverless-reporting/raw-prefix",
+      stringValue: rawPrefix,
+      description: "Raw prefix used for uploads",
+    });
+
+    new ssm.StringParameter(this, "StateMachineArnParam", {
+      parameterName: "/serverless-reporting/state-machine-arn",
+      stringValue: this.stateMachine.stateMachineArn,
+      description: "State machine ARN for serverless reporting pipeline",
+    });
+
+    const s3DlqMetric = s3TriggerDlq.metricApproximateNumberOfMessagesVisible();
+    const s3DlqAlarm = new cloudwatch.Alarm(this, "S3TriggerDLQAlarm", {
+      metric: s3DlqMetric,
+      threshold: 1,
+      evaluationPeriods: 1,
+      alarmDescription: "S3 trigger DLQ has messages",
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    s3DlqAlarm.addAlarmAction(new cwActions.SnsAction(dlqAlarmTopic));
+
+    const stepDlqMetric =
+      stepLambdasDlq.metricApproximateNumberOfMessagesVisible();
+    const stepDlqAlarm = new cloudwatch.Alarm(this, "StepLambdasDLQAlarm", {
+      metric: stepDlqMetric,
+      threshold: 1,
+      evaluationPeriods: 1,
+      alarmDescription: "Step lambdas DLQ has messages",
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    stepDlqAlarm.addAlarmAction(new cwActions.SnsAction(dlqAlarmTopic));
 
     new cdk.CfnOutput(this, "ReportsRawBucketName", {
       value: this.rawBucket.bucketName,
@@ -234,6 +297,9 @@ export class StepFunctionsStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, "StepLambdasDLQUrl", {
       value: stepLambdasDlq.queueUrl,
+    });
+    new cdk.CfnOutput(this, "DLQAlertsTopicArn", {
+      value: dlqAlarmTopic.topicArn,
     });
   }
 }
