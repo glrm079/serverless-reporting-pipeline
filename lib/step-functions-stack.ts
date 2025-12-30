@@ -6,6 +6,8 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as s3n from "aws-cdk-lib/aws-s3-notifications";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import * as tasks from "aws-cdk-lib/aws-stepfunctions-tasks";
+import * as sqs from "aws-cdk-lib/aws-sqs";
+import * as destinations from "aws-cdk-lib/aws-lambda-destinations";
 
 export interface StepFunctionsStackProps extends cdk.StackProps {
   processedBucket: s3.Bucket;
@@ -34,6 +36,11 @@ export class StepFunctionsStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
       objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
+      versioned: true,
+    });
+
+    const s3TriggerDlq = new sqs.Queue(this, "S3TriggerDLQ", {
+      retentionPeriod: cdk.Duration.days(14),
     });
 
     this.s3TriggerLambda = new lambda.Function(this, "S3TriggerFunction", {
@@ -45,9 +52,13 @@ export class StepFunctionsStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(20),
       environment: {
         RAW_PREFIX: rawPrefix,
-        STATE_MACHINE_ARN: "",
       },
       logRetention: 7,
+    });
+
+    new lambda.EventInvokeConfig(this, "S3TriggerInvokeConfig", {
+      function: this.s3TriggerLambda,
+      onFailure: new destinations.SqsDestination(s3TriggerDlq),
     });
 
     this.rawBucket.grantRead(this.s3TriggerLambda);
@@ -56,6 +67,10 @@ export class StepFunctionsStack extends cdk.Stack {
       new s3n.LambdaDestination(this.s3TriggerLambda),
       { prefix: rawPrefix } as s3.NotificationKeyFilter
     );
+
+    const stepLambdasDlq = new sqs.Queue(this, "StepLambdasDLQ", {
+      retentionPeriod: cdk.Duration.days(14),
+    });
 
     this.readCsvLambda = new lambda.Function(this, "ReadCsvLambda", {
       runtime: lambda.Runtime.NODEJS_18_X,
@@ -68,6 +83,10 @@ export class StepFunctionsStack extends cdk.Stack {
         RAW_BUCKET: this.rawBucket.bucketName,
       },
     });
+    new lambda.EventInvokeConfig(this, "ReadCsvInvokeConfig", {
+      function: this.readCsvLambda,
+      onFailure: new destinations.SqsDestination(stepLambdasDlq),
+    });
 
     this.aggregateLambda = new lambda.Function(this, "AggregateLambda", {
       runtime: lambda.Runtime.NODEJS_18_X,
@@ -76,6 +95,10 @@ export class StepFunctionsStack extends cdk.Stack {
         path.join(__dirname, "..", "lambdas", "step")
       ),
       timeout: cdk.Duration.seconds(20),
+    });
+    new lambda.EventInvokeConfig(this, "AggregateInvokeConfig", {
+      function: this.aggregateLambda,
+      onFailure: new destinations.SqsDestination(stepLambdasDlq),
     });
 
     this.generateFinalLambda = new lambda.Function(
@@ -90,6 +113,10 @@ export class StepFunctionsStack extends cdk.Stack {
         timeout: cdk.Duration.seconds(20),
       }
     );
+    new lambda.EventInvokeConfig(this, "GenerateInvokeConfig", {
+      function: this.generateFinalLambda,
+      onFailure: new destinations.SqsDestination(stepLambdasDlq),
+    });
 
     this.saveToS3Lambda = new lambda.Function(this, "SaveToS3Lambda", {
       runtime: lambda.Runtime.NODEJS_18_X,
@@ -101,6 +128,10 @@ export class StepFunctionsStack extends cdk.Stack {
       environment: {
         PROCESSED_BUCKET: processedBucket.bucketName,
       },
+    });
+    new lambda.EventInvokeConfig(this, "SaveToS3InvokeConfig", {
+      function: this.saveToS3Lambda,
+      onFailure: new destinations.SqsDestination(stepLambdasDlq),
     });
 
     this.rawBucket.grantRead(this.readCsvLambda);
@@ -197,6 +228,12 @@ export class StepFunctionsStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, "StateMachineArn", {
       value: this.stateMachine.stateMachineArn,
+    });
+    new cdk.CfnOutput(this, "S3TriggerDLQUrl", {
+      value: s3TriggerDlq.queueUrl,
+    });
+    new cdk.CfnOutput(this, "StepLambdasDLQUrl", {
+      value: stepLambdasDlq.queueUrl,
     });
   }
 }

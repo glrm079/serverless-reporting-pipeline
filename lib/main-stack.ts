@@ -31,10 +31,11 @@ export class MainStack extends cdk.Stack {
       rawBucketName: props?.rawBucketNameOverride,
     });
 
+   
     const lambdaStack = new LambdaStack(this, "LambdaStackNested", {
       env,
       dynamoTable: dynamo.table,
-      rawBucketName: stepStack.rawBucket.bucketName,
+      rawBucket: stepStack.rawBucket,
       rawPrefix: props?.rawPrefix,
     });
 

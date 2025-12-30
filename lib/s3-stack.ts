@@ -19,6 +19,7 @@ export class S3Stack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
       objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
+      versioned: true,
     });
 
     new cdk.CfnOutput(this, "ReportsProcessedBucketName", { value: this.processedBucket.bucketName });

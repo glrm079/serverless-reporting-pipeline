@@ -5,21 +5,30 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as events from "aws-cdk-lib/aws-events";
 import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as s3 from "aws-cdk-lib/aws-s3";
+import * as sqs from "aws-cdk-lib/aws-sqs";
+import * as destinations from "aws-cdk-lib/aws-lambda-destinations";
 import { Table } from "aws-cdk-lib/aws-dynamodb";
 
 export interface LambdaStackProps extends cdk.StackProps {
   dynamoTable: Table;
-  rawBucketName?: string;
+  rawBucket?: s3.Bucket; 
   rawPrefix?: string;
 }
 
 export class LambdaStack extends cdk.Stack {
   public readonly cronLambda: lambda.Function;
+  public readonly writerLambda: lambda.Function;
 
   constructor(scope: Construct, id: string, props: LambdaStackProps) {
     super(scope, id, props);
 
-    const { dynamoTable, rawBucketName, rawPrefix = "raw/" } = props;
+    const { dynamoTable, rawBucket, rawPrefix = "raw/" } = props;
+
+   
+    const cronDlq = new sqs.Queue(this, "CronDLQ", {
+      retentionPeriod: cdk.Duration.days(14),
+    });
 
     this.cronLambda = new lambda.Function(this, "CronCollectorFunction", {
       runtime: lambda.Runtime.NODEJS_18_X,
@@ -28,29 +37,52 @@ export class LambdaStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(60),
       environment: {
         TABLE_NAME: dynamoTable.tableName,
-        RAW_BUCKET: rawBucketName ?? "",
+        RAW_BUCKET: rawBucket ? rawBucket.bucketName : "",
         RAW_PREFIX: rawPrefix,
       },
       logRetention: 7,
     });
 
     
+    new lambda.EventInvokeConfig(this, "CronInvokeConfig", {
+      function: this.cronLambda,
+      onFailure: new destinations.SqsDestination(cronDlq),
+    });
+
+    this.writerLambda = new lambda.Function(this, "WriterFunction", {
+      runtime: lambda.Runtime.NODEJS_18_X,
+      handler: "index.handler",
+      code: lambda.Code.fromAsset(path.join(__dirname, "..", "lambdas", "writer")),
+      timeout: cdk.Duration.seconds(30),
+      environment: {
+        TABLE_NAME: dynamoTable.tableName,
+      },
+      logRetention: 7,
+    });
+
     
-    if (rawBucketName) {
+    if (rawBucket) {
+      rawBucket.grantPut(this.cronLambda);
+    } else {
+    
       this.cronLambda.addToRolePolicy(new iam.PolicyStatement({
         actions: ['s3:PutObject', 's3:PutObjectAcl'],
-        resources: [`arn:aws:s3:::${rawBucketName}/*`],
+        resources: [`arn:aws:s3:::*/*`],
       }));
     }
 
- 
+   
     dynamoTable.grantReadData(this.cronLambda);
+    dynamoTable.grantWriteData(this.writerLambda);
 
-  
     const rule = new events.Rule(this, "CronRuleEvery10Min", {
       schedule: events.Schedule.cron({ minute: "*/10" }),
       description: "Run cron collector every 10 minutes",
     });
     rule.addTarget(new targets.LambdaFunction(this.cronLambda));
+
+   
+    new cdk.CfnOutput(this, "WriterFunctionName", { value: this.writerLambda.functionName });
+    new cdk.CfnOutput(this, "CronDLQUrl", { value: cronDlq.queueUrl });
   }
 }
