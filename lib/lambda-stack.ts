@@ -12,7 +12,7 @@ import { Table } from "aws-cdk-lib/aws-dynamodb";
 
 export interface LambdaStackProps extends cdk.StackProps {
   dynamoTable: Table;
-  rawBucket?: s3.Bucket; 
+  rawBucket?: s3.Bucket;
   rawPrefix?: string;
 }
 
@@ -25,7 +25,6 @@ export class LambdaStack extends cdk.Stack {
 
     const { dynamoTable, rawBucket, rawPrefix = "raw/" } = props;
 
-   
     const cronDlq = new sqs.Queue(this, "CronDLQ", {
       retentionPeriod: cdk.Duration.days(14),
     });
@@ -33,7 +32,9 @@ export class LambdaStack extends cdk.Stack {
     this.cronLambda = new lambda.Function(this, "CronCollectorFunction", {
       runtime: lambda.Runtime.NODEJS_18_X,
       handler: "index.handler",
-      code: lambda.Code.fromAsset(path.join(__dirname, "..", "lambdas", "cron-collector")),
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, "..", "lambdas", "cron-collector")
+      ),
       timeout: cdk.Duration.seconds(60),
       environment: {
         TABLE_NAME: dynamoTable.tableName,
@@ -43,7 +44,6 @@ export class LambdaStack extends cdk.Stack {
       logRetention: 7,
     });
 
-    
     new lambda.EventInvokeConfig(this, "CronInvokeConfig", {
       function: this.cronLambda,
       onFailure: new destinations.SqsDestination(cronDlq),
@@ -52,7 +52,9 @@ export class LambdaStack extends cdk.Stack {
     this.writerLambda = new lambda.Function(this, "WriterFunction", {
       runtime: lambda.Runtime.NODEJS_18_X,
       handler: "index.handler",
-      code: lambda.Code.fromAsset(path.join(__dirname, "..", "lambdas", "writer")),
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, "..", "lambdas", "writer")
+      ),
       timeout: cdk.Duration.seconds(30),
       environment: {
         TABLE_NAME: dynamoTable.tableName,
@@ -60,18 +62,17 @@ export class LambdaStack extends cdk.Stack {
       logRetention: 7,
     });
 
-    
     if (rawBucket) {
       rawBucket.grantPut(this.cronLambda);
     } else {
-    
-      this.cronLambda.addToRolePolicy(new iam.PolicyStatement({
-        actions: ['s3:PutObject', 's3:PutObjectAcl'],
-        resources: [`arn:aws:s3:::*/*`],
-      }));
+      this.cronLambda.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["s3:PutObject", "s3:PutObjectAcl"],
+          resources: [`arn:aws:s3:::*/*`],
+        })
+      );
     }
 
-   
     dynamoTable.grantReadData(this.cronLambda);
     dynamoTable.grantWriteData(this.writerLambda);
 
@@ -81,8 +82,9 @@ export class LambdaStack extends cdk.Stack {
     });
     rule.addTarget(new targets.LambdaFunction(this.cronLambda));
 
-   
-    new cdk.CfnOutput(this, "WriterFunctionName", { value: this.writerLambda.functionName });
+    new cdk.CfnOutput(this, "WriterFunctionName", {
+      value: this.writerLambda.functionName,
+    });
     new cdk.CfnOutput(this, "CronDLQUrl", { value: cronDlq.queueUrl });
   }
 }
