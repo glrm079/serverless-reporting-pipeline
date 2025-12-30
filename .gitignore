@@ -6,4 +6,7 @@ node_modules
 # CDK asset staging directory
 .cdk.staging
 cdk.out
-.env
+.envout-*.json
+tmp-raw.csv
+s3event.json
+test-e2e.sh
