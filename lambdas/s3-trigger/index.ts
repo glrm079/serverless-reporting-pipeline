@@ -5,8 +5,7 @@ import { S3Client, HeadObjectCommand } from "@aws-sdk/client-s3";
 const sfn = new SFNClient({});
 const s3 = new S3Client({});
 
-const STATE_MACHINE_ARN = process.env.STATE_MACHINE_ARN!;
-
+const STATE_MACHINE_ARN = process.env.STATE_MACHINE_ARN!; 
 const ALLOWED_PREFIX = process.env.RAW_PREFIX ?? "raw/";
 
 export const handler = async (event: S3Event, _ctx: Context) => {
@@ -37,7 +36,6 @@ export const handler = async (event: S3Event, _ctx: Context) => {
         );
         continue;
       }
-
       const head = await s3.send(
         new HeadObjectCommand({ Bucket: bucket, Key: key })
       );
@@ -48,20 +46,13 @@ export const handler = async (event: S3Event, _ctx: Context) => {
         );
         continue;
       }
-
-      const payload = {
-        bucket,
-        key,
-        triggeredAt: new Date().toISOString(),
-      };
-
+      const payload = { bucket, key, triggeredAt: new Date().toISOString() };
       await sfn.send(
         new StartExecutionCommand({
           stateMachineArn: STATE_MACHINE_ARN,
           input: JSON.stringify(payload),
         })
       );
-
       console.log(
         JSON.stringify({
           level: "info",
@@ -79,10 +70,8 @@ export const handler = async (event: S3Event, _ctx: Context) => {
           error: String(err),
         })
       );
-
       throw err;
     }
   }
-
   return { status: "ok" };
 };

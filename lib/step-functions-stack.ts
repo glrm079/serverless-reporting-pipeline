@@ -1,24 +1,63 @@
 import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import { Construct } from "constructs";
+import * as s3 from "aws-cdk-lib/aws-s3";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as s3n from "aws-cdk-lib/aws-s3-notifications";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import * as tasks from "aws-cdk-lib/aws-stepfunctions-tasks";
-import * as s3 from "aws-cdk-lib/aws-s3";
 
 export interface StepFunctionsStackProps extends cdk.StackProps {
-  rawBucket: s3.Bucket;
   processedBucket: s3.Bucket;
+  rawBucketName?: string;
+  rawPrefix?: string;
 }
 
 export class StepFunctionsStack extends cdk.Stack {
+  public readonly rawBucket: s3.Bucket;
+  public readonly s3TriggerLambda: lambda.Function;
+  public readonly readCsvLambda: lambda.Function;
+  public readonly aggregateLambda: lambda.Function;
+  public readonly generateFinalLambda: lambda.Function;
+  public readonly saveToS3Lambda: lambda.Function;
   public readonly stateMachine: sfn.StateMachine;
 
   constructor(scope: Construct, id: string, props: StepFunctionsStackProps) {
     super(scope, id, props);
-    const { rawBucket, processedBucket } = props;
 
-    const readCsv = new lambda.Function(this, "ReadCsvLambda", {
+    const processedBucket = props.processedBucket;
+    const rawPrefix = props.rawPrefix ?? "raw/";
+    const rawBucketName = props.rawBucketName;
+
+    this.rawBucket = new s3.Bucket(this, "ReportsRawBucket", {
+      bucketName: rawBucketName,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+      objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
+    });
+
+    this.s3TriggerLambda = new lambda.Function(this, "S3TriggerFunction", {
+      runtime: lambda.Runtime.NODEJS_18_X,
+      handler: "index.handler",
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, "..", "lambdas", "s3-trigger")
+      ),
+      timeout: cdk.Duration.seconds(20),
+      environment: {
+        RAW_PREFIX: rawPrefix,
+        STATE_MACHINE_ARN: "",
+      },
+      logRetention: 7,
+    });
+
+    this.rawBucket.grantRead(this.s3TriggerLambda);
+    this.rawBucket.addEventNotification(
+      s3.EventType.OBJECT_CREATED,
+      new s3n.LambdaDestination(this.s3TriggerLambda),
+      { prefix: rawPrefix } as s3.NotificationKeyFilter
+    );
+
+    this.readCsvLambda = new lambda.Function(this, "ReadCsvLambda", {
       runtime: lambda.Runtime.NODEJS_18_X,
       handler: "read-csv.handler",
       code: lambda.Code.fromAsset(
@@ -26,11 +65,11 @@ export class StepFunctionsStack extends cdk.Stack {
       ),
       timeout: cdk.Duration.seconds(30),
       environment: {
-        RAW_BUCKET: rawBucket.bucketName,
+        RAW_BUCKET: this.rawBucket.bucketName,
       },
     });
 
-    const aggregate = new lambda.Function(this, "AggregateLambda", {
+    this.aggregateLambda = new lambda.Function(this, "AggregateLambda", {
       runtime: lambda.Runtime.NODEJS_18_X,
       handler: "aggregate.handler",
       code: lambda.Code.fromAsset(
@@ -39,16 +78,20 @@ export class StepFunctionsStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(20),
     });
 
-    const generateFinal = new lambda.Function(this, "GenerateFinalLambda", {
-      runtime: lambda.Runtime.NODEJS_18_X,
-      handler: "generate-final-csv.handler",
-      code: lambda.Code.fromAsset(
-        path.join(__dirname, "..", "lambdas", "step")
-      ),
-      timeout: cdk.Duration.seconds(20),
-    });
+    this.generateFinalLambda = new lambda.Function(
+      this,
+      "GenerateFinalLambda",
+      {
+        runtime: lambda.Runtime.NODEJS_18_X,
+        handler: "generate-final-csv.handler",
+        code: lambda.Code.fromAsset(
+          path.join(__dirname, "..", "lambdas", "step")
+        ),
+        timeout: cdk.Duration.seconds(20),
+      }
+    );
 
-    const saveToS3 = new lambda.Function(this, "SaveToS3Lambda", {
+    this.saveToS3Lambda = new lambda.Function(this, "SaveToS3Lambda", {
       runtime: lambda.Runtime.NODEJS_18_X,
       handler: "save-to-s3.handler",
       code: lambda.Code.fromAsset(
@@ -60,29 +103,29 @@ export class StepFunctionsStack extends cdk.Stack {
       },
     });
 
-    rawBucket.grantRead(readCsv);
-    processedBucket.grantPut(saveToS3);
+    this.rawBucket.grantRead(this.readCsvLambda);
+    processedBucket.grantPut(this.saveToS3Lambda);
 
     const readTask = new tasks.LambdaInvoke(this, "ReadCSVFromS3", {
-      lambdaFunction: readCsv,
+      lambdaFunction: this.readCsvLambda,
       outputPath: "$.Payload",
       payloadResponseOnly: true,
     });
 
     const aggregateTask = new tasks.LambdaInvoke(this, "AggregateData", {
-      lambdaFunction: aggregate,
+      lambdaFunction: this.aggregateLambda,
       outputPath: "$.Payload",
       payloadResponseOnly: true,
     });
 
     const generateTask = new tasks.LambdaInvoke(this, "GenerateFinalCSV", {
-      lambdaFunction: generateFinal,
+      lambdaFunction: this.generateFinalLambda,
       outputPath: "$.Payload",
       payloadResponseOnly: true,
     });
 
     const saveTask = new tasks.LambdaInvoke(this, "SaveToS3", {
-      lambdaFunction: saveToS3,
+      lambdaFunction: this.saveToS3Lambda,
       outputPath: "$.Payload",
       payloadResponseOnly: true,
     });
@@ -99,7 +142,7 @@ export class StepFunctionsStack extends cdk.Stack {
           backoffRate: 2,
           interval: cdk.Duration.seconds(2),
         })
-        .addCatch(failure, { errors: ["States.TaskFailed"] })
+        .addCatch(failure)
         .next(
           aggregateTask
             .addRetry({
@@ -107,7 +150,7 @@ export class StepFunctionsStack extends cdk.Stack {
               backoffRate: 2,
               interval: cdk.Duration.seconds(1),
             })
-            .addCatch(failure, { errors: ["States.TaskFailed"] })
+            .addCatch(failure)
         )
         .next(
           generateTask
@@ -116,7 +159,7 @@ export class StepFunctionsStack extends cdk.Stack {
               backoffRate: 2,
               interval: cdk.Duration.seconds(1),
             })
-            .addCatch(failure, { errors: ["States.TaskFailed"] })
+            .addCatch(failure)
         )
         .next(
           saveTask
@@ -125,7 +168,7 @@ export class StepFunctionsStack extends cdk.Stack {
               backoffRate: 2,
               interval: cdk.Duration.seconds(1),
             })
-            .addCatch(failure, { errors: ["States.TaskFailed"] })
+            .addCatch(failure)
         )
         .next(new sfn.Succeed(this, "Success"))
     );
@@ -140,6 +183,18 @@ export class StepFunctionsStack extends cdk.Stack {
       }
     );
 
+    this.s3TriggerLambda.addEnvironment(
+      "STATE_MACHINE_ARN",
+      this.stateMachine.stateMachineArn
+    );
+    this.stateMachine.grantStartExecution(this.s3TriggerLambda);
+
+    new cdk.CfnOutput(this, "ReportsRawBucketName", {
+      value: this.rawBucket.bucketName,
+    });
+    new cdk.CfnOutput(this, "S3TriggerFunctionName", {
+      value: this.s3TriggerLambda.functionName,
+    });
     new cdk.CfnOutput(this, "StateMachineArn", {
       value: this.stateMachine.stateMachineArn,
     });
