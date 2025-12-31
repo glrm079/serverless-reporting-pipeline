@@ -1,24 +1,11 @@
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import {
-  DynamoDBDocumentClient,
-  BatchWriteCommand,
-} from "@aws-sdk/lib-dynamodb";
-
-const client = new DynamoDBClient({});
-const ddb = DynamoDBDocumentClient.from(client);
+import { batchWriteWithRetry } from "../../Utils/batchWriteWithRetry ";
+import { dedupeByPk } from "../../Utils/dedupeByPk";
+import { chunk } from "../../Utils/chunk";
 
 const TABLE_NAME = process.env.TABLE_NAME!;
 
 const EVENT_TYPES = ["LOGIN", "LOGOUT", "PURCHASE", "VIEW"];
 const SOURCES = ["WEB", "MOBILE", "API"];
-
-const chunk = <T>(arr: T[], size: number): T[][] =>
-  arr.reduce<T[][]>((acc, cur) => {
-    const last = acc[acc.length - 1];
-    if (!last || last.length === size) acc.push([cur]);
-    else last.push(cur);
-    return acc;
-  }, []);
 
 export const handler = async (event: any = {}) => {
   console.log(JSON.stringify({ level: "info", msg: "writer-start", event }));
@@ -45,20 +32,23 @@ export const handler = async (event: any = {}) => {
     };
   });
 
-  const batches = chunk(items, 25);
+  const uniqueItems = dedupeByPk(items);
+
+  const batches = chunk(uniqueItems, 25);
   let written = 0;
   for (const b of batches) {
     const RequestItems = {
       [TABLE_NAME]: b.map((it) => ({ PutRequest: { Item: it } })),
     };
     try {
-      await ddb.send(new BatchWriteCommand({ RequestItems }));
-      written += b.length;
+      const writtenThisBatch = await batchWriteWithRetry(RequestItems);
+      written += writtenThisBatch;
       console.log(
         JSON.stringify({
           level: "info",
           msg: "batch-written",
-          batchSize: b.length,
+          attemptedBatchSize: b.length,
+          writtenThisBatch,
           totalWritten: written,
         })
       );
