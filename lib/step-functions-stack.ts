@@ -154,25 +154,25 @@ export class StepFunctionsStack extends cdk.Stack {
 
     const readTask = new tasks.LambdaInvoke(this, "ReadCSVFromS3", {
       lambdaFunction: this.readCsvLambda,
-      outputPath: "$.Payload",
+      outputPath: "$",
       payloadResponseOnly: true,
     });
 
     const aggregateTask = new tasks.LambdaInvoke(this, "AggregateData", {
       lambdaFunction: this.aggregateLambda,
-      outputPath: "$.Payload",
+      outputPath: "$",
       payloadResponseOnly: true,
     });
 
     const generateTask = new tasks.LambdaInvoke(this, "GenerateFinalCSV", {
       lambdaFunction: this.generateFinalLambda,
-      outputPath: "$.Payload",
+      outputPath: "$",
       payloadResponseOnly: true,
     });
 
     const saveTask = new tasks.LambdaInvoke(this, "SaveToS3", {
       lambdaFunction: this.saveToS3Lambda,
-      outputPath: "$.Payload",
+      outputPath: "$",
       payloadResponseOnly: true,
     });
 
@@ -241,8 +241,6 @@ export class StepFunctionsStack extends cdk.Stack {
         ],
       })
     );
-
-   
 
     new ssm.StringParameter(this, "RawBucketParam", {
       parameterName: "/serverless-reporting/raw-bucket",
