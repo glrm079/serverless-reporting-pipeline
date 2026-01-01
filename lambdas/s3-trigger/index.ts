@@ -1,12 +1,32 @@
 import { S3Event, Context } from "aws-lambda";
 import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import { S3Client, HeadObjectCommand } from "@aws-sdk/client-s3";
-import { getStateMachineArn } from "../../Utils/getStateMachineArn.js";
+import { getStateMachineArn } from "../../Utils/getStateMachineArn";
 
 const sfn = new SFNClient({});
 const s3 = new S3Client({});
 
 const ALLOWED_PREFIX = process.env.RAW_PREFIX ?? "raw/";
+
+function emitProcessedFileMetric() {
+  const emf = {
+    _aws: {
+      Timestamp: Date.now(),
+      CloudWatchMetrics: [
+        [
+          {
+            Namespace: "ServerlessReporting",
+            Metrics: [{ Name: "S3TriggerStarts", Unit: "Count" }],
+            Dimensions: [["functionName"]],
+          },
+        ],
+      ],
+    },
+    functionName: process.env.AWS_LAMBDA_FUNCTION_NAME,
+    S3TriggerStarts: 1,
+  };
+  console.log(JSON.stringify(emf));
+}
 
 export const handler = async (event: S3Event, _ctx: Context) => {
   console.log(
@@ -55,7 +75,7 @@ export const handler = async (event: S3Event, _ctx: Context) => {
         })
       );
 
-      console.info("METRIC_PROCESSED_FILE");
+      emitProcessedFileMetric();
 
       console.log(
         JSON.stringify({

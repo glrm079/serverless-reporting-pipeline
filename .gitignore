@@ -10,3 +10,25 @@ cdk.out
 tmp-raw.csv
 s3event.json
 test-e2e.sh
+.env
+    
+cdk.out.yaml
+dlq.parsed.json
+dlq.raw.json
+downloads/
+event.json
+evt-sqs.json
+executions.json
+history.json
+metric_filters.json
+out-cron.json
+out-s3trigger.json
+out-save.json
+out-writer.json
+out.json
+readcsv.logs.json
+s3trigger.logs.json
+save_marker_logs.json
+save_recent_logs.json
+savetos3.logs.json
+sts get-caller-identity

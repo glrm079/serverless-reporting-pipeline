@@ -9,7 +9,7 @@ import { MainStack } from "../lib/main-stack";
 const app = new cdk.App();
 
 const env = {
-  account: process.env.CDK_DEFAULT_ACCOUNT || process.env.AWS_ACCOUNT_ID || "",
+  account: process.env.CDK_DEFAULT_ACCOUNT || process.env.AWS_ACCOUNT_ID || undefined,
   region:
     process.env.CDK_DEFAULT_REGION || process.env.AWS_REGION || "us-east-1",
 };

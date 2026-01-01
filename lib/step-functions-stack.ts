@@ -13,6 +13,7 @@ import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as cwActions from "aws-cdk-lib/aws-cloudwatch-actions";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as logs from "aws-cdk-lib/aws-logs";
 
 export interface StepFunctionsStackProps extends cdk.StackProps {
   processedBucket: s3.Bucket;
@@ -67,7 +68,7 @@ export class StepFunctionsStack extends cdk.Stack {
         RAW_PREFIX: rawPrefix,
         SSM_STATE_MACHINE_PARAM: "/serverless-reporting/state-machine-arn",
       },
-      logRetention: 7,
+      logRetention: logs.RetentionDays.ONE_WEEK,
     });
 
     new lambda.EventInvokeConfig(this, "S3TriggerInvokeConfig", {
@@ -92,6 +93,7 @@ export class StepFunctionsStack extends cdk.Stack {
       environment: {
         RAW_BUCKET: this.rawBucket.bucketName,
       },
+      logRetention: logs.RetentionDays.ONE_WEEK,
     });
     new lambda.EventInvokeConfig(this, "ReadCsvInvokeConfig", {
       function: this.readCsvLambda,
@@ -105,6 +107,7 @@ export class StepFunctionsStack extends cdk.Stack {
         path.join(__dirname, "..", "lambdas", "step")
       ),
       timeout: cdk.Duration.seconds(20),
+      logRetention: logs.RetentionDays.ONE_WEEK,
     });
     new lambda.EventInvokeConfig(this, "AggregateInvokeConfig", {
       function: this.aggregateLambda,
@@ -121,6 +124,7 @@ export class StepFunctionsStack extends cdk.Stack {
           path.join(__dirname, "..", "lambdas", "step")
         ),
         timeout: cdk.Duration.seconds(20),
+        logRetention: logs.RetentionDays.ONE_WEEK,
       }
     );
     new lambda.EventInvokeConfig(this, "GenerateInvokeConfig", {
@@ -138,6 +142,7 @@ export class StepFunctionsStack extends cdk.Stack {
       environment: {
         PROCESSED_BUCKET: processedBucket.bucketName,
       },
+      logRetention: logs.RetentionDays.ONE_WEEK,
     });
     new lambda.EventInvokeConfig(this, "SaveToS3InvokeConfig", {
       function: this.saveToS3Lambda,
@@ -237,12 +242,7 @@ export class StepFunctionsStack extends cdk.Stack {
       })
     );
 
-    this.s3TriggerLambda.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ["cloudwatch:PutMetricData"],
-        resources: ["*"],
-      })
-    );
+   
 
     new ssm.StringParameter(this, "RawBucketParam", {
       parameterName: "/serverless-reporting/raw-bucket",

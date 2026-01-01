@@ -1,4 +1,4 @@
-import { batchWriteWithRetry } from "../../Utils/batchWriteWithRetry ";
+import { batchWriteWithRetry } from "../../Utils/batchWriteWithRetry";
 import { dedupeByPk } from "../../Utils/dedupeByPk";
 import { chunk } from "../../Utils/chunk";
 

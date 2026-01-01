@@ -3,8 +3,6 @@ import { getProcessedBucket } from "../../Utils/getProcessedBucket";
 
 const s3 = new S3Client({});
 
-const LOG_METRIC_MARKER = "METRIC_PROCESSED_FILE";
-
 export const handler = async (event: any) => {
   const PROCESSED_BUCKET = await getProcessedBucket();
   const csv = event.csv;
@@ -22,7 +20,23 @@ export const handler = async (event: any) => {
     })
   );
 
-  console.info(LOG_METRIC_MARKER);
+  const emf = {
+    _aws: {
+      Timestamp: Date.now(),
+      CloudWatchMetrics: [
+        [
+          {
+            Namespace: "ServerlessReporting",
+            Metrics: [{ Name: "FinalProcessedFiles", Unit: "Count" }],
+            Dimensions: [["functionName"]],
+          },
+        ],
+      ],
+    },
+    functionName: process.env.AWS_LAMBDA_FUNCTION_NAME,
+    FinalProcessedFiles: 1,
+  };
+  console.log(JSON.stringify(emf));
 
   console.log(
     JSON.stringify({ level: "info", msg: "save-to-s3-complete", key })

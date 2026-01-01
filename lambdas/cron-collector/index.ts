@@ -9,6 +9,26 @@ const ddb = new DynamoDBClient({});
 const s3 = new S3Client({});
 const TABLE_NAME = process.env.TABLE_NAME!;
 
+function emitProcessedFileMetric(records: number) {
+  const emf = {
+    _aws: {
+      Timestamp: Date.now(),
+      CloudWatchMetrics: [
+        [
+          {
+            Namespace: "ServerlessReporting",
+            Metrics: [{ Name: "ProcessedFiles", Unit: "Count" }],
+            Dimensions: [["functionName"]],
+          },
+        ],
+      ],
+    },
+    functionName: process.env.AWS_LAMBDA_FUNCTION_NAME,
+    ProcessedFiles: records,
+  };
+  console.log(JSON.stringify(emf));
+}
+
 export const handler = async (_event: any = {}) => {
   const start = Date.now();
   console.log(JSON.stringify({ level: "info", msg: "cron-start" }));
@@ -75,7 +95,7 @@ export const handler = async (_event: any = {}) => {
       })
     );
 
-    console.info("METRIC_PROCESSED_FILE");
+    emitProcessedFileMetric(items.length);
 
     console.log(
       JSON.stringify({
